@@ -1,0 +1,4 @@
+httpx
+pydantic
+loguru
+python-dotenv
