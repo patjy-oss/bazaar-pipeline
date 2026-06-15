@@ -80,6 +80,23 @@ class HypixelRetrieve:
                 time_end = time.perf_counter()
 
                 response.raise_for_status()
+
+                remaining = response.headers.get("RateLimit-Remaining")
+                if remaining:
+                    try:
+                        if int(remaining) <= 5:
+                            wait = (
+                                float(response.headers.get("RateLimit-Reset"))
+                                if response.headers.get("RateLimit-Reset")
+                                else 10.0
+                            )
+                            logger.warning(
+                                f"Rate limit low (Remaining {remaining}) for {resource_type}"
+                            )
+                            time.sleep(wait)
+                    except ValueError:
+                        pass
+
                 parsed_model = adapter.validate_json(response.content)
 
                 latency = int((time_end - time_start) * 1000)

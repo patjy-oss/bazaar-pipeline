@@ -1,6 +1,8 @@
 import os
+from datetime import datetime
 from loguru import logger
 from sqlalchemy import (
+    Date,
     MetaData,
     Table,
     Column,
@@ -16,6 +18,7 @@ from sqlalchemy import (
     select,
     update,
     Engine,
+    func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from transform import PackagedData
@@ -170,6 +173,14 @@ def init_db(engine: None | Engine = None) -> None:
     logger.info("Initializing database schemas...")
     metadata.create_all(engine)
     logger.info("Database schemas initialized.")
+
+
+def get_last_snapshot_timestamp(engine: Engine) -> datetime | None:
+    with engine.begin() as conn:
+        select_statement = select(func.max(snapshots.c.timestamp))
+        last_timestamp = conn.execute(select_statement).scalar()
+
+        return last_timestamp
 
 
 def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
