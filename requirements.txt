@@ -1,4 +1,7 @@
-httpx
-pydantic
-loguru
-python-dotenv
+httpx==0.28.1
+pydantic==2.13.4
+loguru==0.7.3
+python-dotenv==1.2.2
+sqlalchemy==2.0.50
+psycopg2-binary==2.9.12
+apscheduler==3.11.2

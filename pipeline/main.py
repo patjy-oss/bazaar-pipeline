@@ -27,7 +27,7 @@ def configure_logging():
 def main():
     configure_logging()
     logger.info("Starting bazaar pipeline fetch and transform process...")
-    
+
     # 1. Get database engine and initialize tables if they don't exist
     engine = get_engine()
     init_db(engine)
@@ -35,16 +35,13 @@ def main():
 
     # 2. Fetch and package raw API data
     pipeline = PackagedData()
-    
+
     # 3. Write data transactionally to PostgreSQL
     logger.info("Writing snapshot and facts to database...")
     snapshot_id = insert_snapshot_data(engine, pipeline)
-    
-    logger.success(
-        f"Pipeline run completed! Inserted snapshot ID: {snapshot_id}"
-    )
+
+    logger.success(f"Pipeline run completed! Inserted snapshot ID: {snapshot_id}")
 
 
 if __name__ == "__main__":
     main()
-

@@ -58,11 +58,12 @@ class HypixelRetrieve:
     }
 
     def __init__(self) -> None:
-        headers = {}
         api_key = os.getenv("HYPIXEL_API_KEY")
-        if api_key:
-            headers["API-Key"] = api_key
-        self.client = httpx.Client(headers=headers, timeout=10.0)
+        if not api_key:
+            raise RuntimeError(
+                "HYPIXEL_API_KEY is not set — cannot initialise HTTP client"
+            )
+        self.client = httpx.Client(headers={"API-Key": api_key}, timeout=10.0)
 
     def fetch(self, resource_type: str) -> tuple[str, Any | None, int]:
         if resource_type not in self.RESOURCE_MAP:

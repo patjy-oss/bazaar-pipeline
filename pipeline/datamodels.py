@@ -9,6 +9,7 @@ from pydantic import (  # type: ignore
 )  # type: ignore
 from pydantic.alias_generators import to_camel  # type: ignore
 from typing import Any, Literal, Union, Annotated
+from decimal import Decimal
 
 
 ORDER_BOOK_DEPTH = 7
@@ -47,15 +48,15 @@ class OrderSummary(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     amount: int
-    price_per_unit: float
+    price_per_unit: Decimal
     orders: int
 
 
 class QuickStatus(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    sell_price: float
-    buy_price: float
+    sell_price: Decimal
+    buy_price: Decimal
     sell_volume: int
     buy_volume: int
     sell_moving_week: int

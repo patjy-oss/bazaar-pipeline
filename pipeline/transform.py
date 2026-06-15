@@ -1,12 +1,12 @@
 from fetch import HypixelRetrieve
 from datamodels import ORDER_BOOK_DEPTH
 from itertools import repeat, chain
-from decimal import Decimal
 
 
 class PackagedData:
     def __init__(self) -> None:
-        self.response = HypixelRetrieve().fetch_all()
+        with HypixelRetrieve() as client:
+            self.response = client.fetch_all()
 
     def get_snapshots(self) -> dict:
         return dict(
@@ -31,8 +31,8 @@ class PackagedData:
         return [
             {
                 "product_id": product.product_id,
-                "buy_price": Decimal(str(product.quick_status.buy_price)),
-                "sell_price": Decimal(str(product.quick_status.sell_price)),
+                "buy_price": product.quick_status.buy_price,
+                "sell_price": product.quick_status.sell_price,
                 "buy_volume": product.quick_status.buy_volume,
                 "sell_volume": product.quick_status.sell_volume,
                 "buy_moving_week": product.quick_status.buy_moving_week,
@@ -68,7 +68,7 @@ class PackagedData:
                     {
                         "product_id": product.product_id,
                         "order_type": order[0],
-                        "price_per_unit": Decimal(str(order[1].price_per_unit)),
+                        "price_per_unit": order[1].price_per_unit,
                         "amount": order[1].amount,
                         "orders": order[1].orders,
                     }
