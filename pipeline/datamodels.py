@@ -11,6 +11,9 @@ from pydantic.alias_generators import to_camel  # type: ignore
 from typing import Any, Literal, Union, Annotated
 
 
+ORDER_BOOK_DEPTH = 7
+
+
 class APIError(BaseModel):
     success: Literal[False]
     cause: str
@@ -76,7 +79,7 @@ class Product(BaseModel):
             return v
 
         valid_summaries = []
-        for item in v:
+        for item in v[:ORDER_BOOK_DEPTH]:
             try:
                 valid_summaries.append(OrderSummary.model_validate(item))
             except ValidationError:

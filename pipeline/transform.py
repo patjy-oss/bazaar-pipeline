@@ -1,8 +1,7 @@
 from fetch import HypixelRetrieve
+from datamodels import ORDER_BOOK_DEPTH
 from itertools import repeat, chain
-
-
-ORDER_BOOK_DEPTH = 7
+from decimal import Decimal
 
 
 class PackagedData:
@@ -16,21 +15,24 @@ class PackagedData:
             if self.response.bazaar
             else None,
             fetch_latency_ms=self.response.fetch_latency_ms,
-            player_count=self.response.player_count.player_count
-            if self.response.player_count
-            else None,
+            server_population=self.response.player_count.player_count
+            if (
+                self.response.player_count
+                and self.response.player_count.player_count is not None
+            )
+            else 0,
         )
 
     def get_bazaar_aggregates(self) -> list[dict]:
         baz = self.response.bazaar
         if baz is None:
-            return [{}]
+            return []
 
         return [
             {
                 "product_id": product.product_id,
-                "buy_price": product.quick_status.buy_price,
-                "sell_price": product.quick_status.sell_price,
+                "buy_price": Decimal(str(product.quick_status.buy_price)),
+                "sell_price": Decimal(str(product.quick_status.sell_price)),
                 "buy_volume": product.quick_status.buy_volume,
                 "sell_volume": product.quick_status.sell_volume,
                 "buy_moving_week": product.quick_status.buy_moving_week,
@@ -44,7 +46,7 @@ class PackagedData:
     def get_order_book(self) -> list[dict]:
         baz = self.response.bazaar
         if baz is None:
-            return [{}]
+            return []
 
         order_book = []
         p = baz.products
@@ -56,7 +58,7 @@ class PackagedData:
                 repeat("SELL"), product.sell_summary[:ORDER_BOOK_DEPTH]
             )
             packaged_buy_summary = zip(
-                repeat("BUY"), product.sell_summary[:ORDER_BOOK_DEPTH]
+                repeat("BUY"), product.buy_summary[:ORDER_BOOK_DEPTH]
             )
 
             bs_summary = chain(packaged_sell_summary, packaged_buy_summary)
@@ -66,7 +68,7 @@ class PackagedData:
                     {
                         "product_id": product.product_id,
                         "order_type": order[0],
-                        "price_per_unit": order[1].price_per_unit,
+                        "price_per_unit": Decimal(str(order[1].price_per_unit)),
                         "amount": order[1].amount,
                         "orders": order[1].orders,
                     }
@@ -91,21 +93,19 @@ class PackagedData:
             "minister_perk": mayor.minister.perk if mayor.minister else None,
             "valid_from": self.response.timestamp,
             "valid_to": None,
-            "is_current_mayor": True,
         }
 
     def get_mayor_fact(self) -> list[dict]:
-        mayor_response = self.response.current
+        mayor_response = self.response.mayor
         if mayor_response is None or mayor_response.current is None:
-            return [{}]
+            return []
 
         current = mayor_response.current
         return [
             {
-                "timestamp": self.response.timestamp,
                 "year": current.year,
-                "key": candidate.key,
-                "name": candidate.name,
+                "candidate_key": candidate.key,
+                "candidate_name": candidate.name,
                 "perks": candidate.perks,
                 "votes": candidate.votes,
             }
@@ -115,12 +115,11 @@ class PackagedData:
     def get_fire_sales(self) -> list[dict]:
         fire_sale_response = self.response.firesales
         if fire_sale_response is None or fire_sale_response.sales is None:
-            return [{}]
+            return []
 
         sale_items = fire_sale_response.sales
         return [
             {
-                "timestamp": self.response.timestamp,
                 "item_id": item.item_id,
                 "amount": item.amount,
                 "price": item.price,
@@ -136,20 +135,20 @@ class PackagedData:
             return {}
 
         return {
-            "id": bingo_response.id,
+            "bingo_id": bingo_response.id,
             "start": bingo_response.start,
             "end": bingo_response.end,
             "modifier": bingo_response.modifier,
         }
 
-    def get_bingo_fact(self):
+    def get_bingo_fact(self) -> list[dict]:
         bingo_response = self.response.bingo
-        if bingo_response is None:
-            return
+        if bingo_response is None or not bingo_response.goals:
+            return []
 
         return [
             {
-                "id": goal.id,
+                "goal_id": goal.id,
                 "tiers": goal.tiers,
                 "required_amount": goal.required_amount,
                 "progress": goal.progress,

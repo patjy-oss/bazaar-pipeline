@@ -1,6 +1,9 @@
+import os
+from dotenv import load_dotenv
 import httpx  # type: ignore
 from typing import Any
 from pydantic import BaseModel, TypeAdapter  # type: ignore
+from loguru import logger  # type: ignore
 from datamodels import (  # type: ignore
     BazaarResponse,
     BazaarSuccess,
@@ -16,6 +19,8 @@ from datamodels import (  # type: ignore
 from datetime import datetime, timezone
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+load_dotenv()
 
 
 class FetchResponse(BaseModel):
@@ -53,7 +58,11 @@ class HypixelRetrieve:
     }
 
     def __init__(self) -> None:
-        self.client = httpx.Client(timeout=10.0)
+        headers = {}
+        api_key = os.getenv("HYPIXEL_API_KEY")
+        if api_key:
+            headers["API-Key"] = api_key
+        self.client = httpx.Client(headers=headers, timeout=10.0)
 
     def fetch(self, resource_type: str) -> tuple[str, Any | None, int]:
         if resource_type not in self.RESOURCE_MAP:
@@ -68,16 +77,19 @@ class HypixelRetrieve:
             response.raise_for_status()
             parsed_model = adapter.validate_json(response.content)
 
+            latency = int((time_end - time_start) * 1000)
+            logger.info(f"Fetched {resource_type} successfully in {latency}ms")
+
             return (
                 resource_type,
                 parsed_model if parsed_model.success else None,
-                int((time_end - time_start) * 1000),
+                latency,
             )
         except httpx.HTTPError as err:
-            print(f"{resource_type.capitalize()} Network Error: {err}")
+            logger.error(f"{resource_type.capitalize()} Network Error: {err}")
             return (resource_type, None, 0)
-        except Exception as err:
-            print(f"{resource_type.capitalize()} Parsing Error: {err}")
+        except Exception:
+            logger.exception(f"Unexpected parsing error for {resource_type}")
             return (resource_type, None, 0)
 
     def fetch_all(self):
@@ -98,7 +110,7 @@ class HypixelRetrieve:
 
         return FetchResponse(
             timestamp=wall_time,
-            fetch_latency_ms=int(latencies),
+            fetch_latency_ms=int(latencies / len(self.RESOURCE_MAP)),
             **fetched_data,
         )
 
