@@ -1,6 +1,6 @@
 import os
-from loguru import logger  # type: ignore
-from sqlalchemy import (  # type: ignore
+from loguru import logger
+from sqlalchemy import (
     MetaData,
     Table,
     Column,
@@ -49,7 +49,7 @@ dim_bingo = Table(
     Column("modifier", String, nullable=False),
     Index("idx_dim_bingo_id", "bingo_id"),
     Index("idx_dim_bingo_start", "start"),
-    UniqueConstraint("bingo_id", "start", "end", "modifier", name="uq_dim_bingo_info"),
+    UniqueConstraint("bingo_id", name="uq_dim_bingo_info"),
 )
 
 snapshots = Table(
@@ -154,9 +154,12 @@ def get_engine() -> Engine:
     if not db_url:
         logger.error("DATABASE_URL environment variable is not set")
         raise ValueError("DATABASE_URL environment variable is not set")
-    logger.debug("Creating database engine...")
-    engine = create_engine(db_url)
-    logger.debug("Database engine created successfully.")
+    recycle_time = 3600
+    logger.debug(
+        f"Creating database engine with pool_recycle={recycle_time}s and pool_pre_ping=True..."
+    )
+    engine = create_engine(db_url, pool_recycle=recycle_time, pool_pre_ping=True)
+    logger.debug("Database engine created successfully with daemon-safe pool settings.")
     return engine
 
 
@@ -174,12 +177,19 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
     logger.info(f"Starting database update for snapshot timestamp: {wall_time}")
 
     mayor_dim = packaged_data.get_mayor_dimensional()
-    mayor_dim_id = None
+    bingo_dim = packaged_data.get_bingo_dimensional()
+    fetched_snapshots = packaged_data.get_snapshots()
+    baz_aggregates = packaged_data.get_bazaar_aggregates()
+    ord_book = packaged_data.get_order_book()
+    fire_sales = packaged_data.get_fire_sales()
+    bingo_goals = packaged_data.get_bingo_fact()
+    candidates = packaged_data.get_mayor_fact()
 
-    if mayor_dim:
-        new_mayor_name = mayor_dim.get("mayor_name", "")
+    with engine.begin() as conn:
+        mayor_dim_id = None
+        if mayor_dim:
+            new_mayor_name = mayor_dim.get("mayor_name", "")
 
-        with engine.begin() as conn:
             select_statement = select(
                 dim_mayor.c.mayor_name, dim_mayor.c.mayor_dim_id
             ).where(dim_mayor.c.valid_to.is_(None))
@@ -202,7 +212,7 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                 )
                 conn.execute(
                     update(dim_mayor)
-                    .where(dim_mayor.c.valid_to.is_(None))
+                    .where(dim_mayor.c.mayor_dim_id == result_row.mayor_dim_id)
                     .values(valid_to=wall_time)
                 )
                 insert_statement = (
@@ -216,27 +226,26 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                 logger.debug(
                     f"Active mayor unchanged: {new_mayor_name} (dim_id: {mayor_dim_id})"
                 )
-    else:
-        with engine.begin() as conn:
-            search_row = conn.execute(
-                select(dim_mayor.c.mayor_dim_id).where(dim_mayor.c.valid_to.is_(None))
-            ).one_or_none()
-            mayor_dim_id = search_row.mayor_dim_id if search_row else None
-            if search_row:
-                logger.warning(
-                    f"Mayor data missing from raw API response. "
-                    f"Mapping to last known active mayor (dim_id: {mayor_dim_id})."
-                )
-            else:
-                logger.warning(
-                    "Mayor data missing and no active mayor found in the database."
-                )
+        else:
+            with engine.begin() as conn:
+                search_row = conn.execute(
+                    select(dim_mayor.c.mayor_dim_id).where(
+                        dim_mayor.c.valid_to.is_(None)
+                    )
+                ).one_or_none()
+                mayor_dim_id = search_row.mayor_dim_id if search_row else None
+                if search_row:
+                    logger.warning(
+                        f"Mayor data missing from raw API response. "
+                        f"Mapping to last known active mayor (dim_id: {mayor_dim_id})."
+                    )
+                else:
+                    logger.warning(
+                        "Mayor data missing and no active mayor found in the database."
+                    )
 
-    bingo_dim = packaged_data.get_bingo_dimensional()
-    bingo_dim_id = None
-
-    if bingo_dim:
-        with engine.begin() as conn:
+        bingo_dim_id = None
+        if bingo_dim:
             insert_statement = insert(dim_bingo).values(**bingo_dim)
 
             upsert_statement = insert_statement.on_conflict_do_nothing(
@@ -256,17 +265,9 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                 logger.info(
                     f"Inserted new bingo event {bingo_dim['bingo_id']} (dim_id: {bingo_dim_id})"
                 )
-    else:
-        logger.debug("No active bingo event detected.")
+        else:
+            logger.debug("No active bingo event detected.")
 
-    fetched_snapshots = packaged_data.get_snapshots()
-    baz_aggregates = packaged_data.get_bazaar_aggregates()
-    ord_book = packaged_data.get_order_book()
-    fire_sales = packaged_data.get_fire_sales()
-    bingo_goals = packaged_data.get_bingo_fact()
-    candidates = packaged_data.get_mayor_fact()
-
-    with engine.begin() as conn:
         snapshot_insert_statement = (
             insert(snapshots)
             .values(

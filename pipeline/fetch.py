@@ -1,10 +1,11 @@
 import os
+import random
 from dotenv import load_dotenv
-import httpx  # type: ignore
+import httpx
 from typing import Any
-from pydantic import BaseModel, TypeAdapter  # type: ignore
-from loguru import logger  # type: ignore
-from datamodels import (  # type: ignore
+from pydantic import BaseModel, TypeAdapter
+from loguru import logger
+from datamodels import (
     BazaarResponse,
     BazaarSuccess,
     MayorResponse,
@@ -21,6 +22,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 load_dotenv()
+
+MAX_RETRIES = 5
 
 
 class FetchResponse(BaseModel):
@@ -70,34 +73,57 @@ class HypixelRetrieve:
             raise ValueError(f"Unknown resource type: {resource_type}")
 
         url, adapter = self.RESOURCE_MAP[resource_type]
-        try:
-            time_start = time.perf_counter()
-            response = self.client.get(url)
-            time_end = time.perf_counter()
+        for attempt in range(1, MAX_RETRIES + 1):
+            try:
+                time_start = time.perf_counter()
+                response = self.client.get(url)
+                time_end = time.perf_counter()
 
-            response.raise_for_status()
-            parsed_model = adapter.validate_json(response.content)
+                response.raise_for_status()
+                parsed_model = adapter.validate_json(response.content)
 
-            latency = int((time_end - time_start) * 1000)
-            logger.info(f"Fetched {resource_type} successfully in {latency}ms")
+                latency = int((time_end - time_start) * 1000)
+                logger.info(f"Fetched {resource_type} successfully in {latency}ms")
 
-            return (
-                resource_type,
-                parsed_model if parsed_model.success else None,
-                latency,
-            )
-        except httpx.HTTPError as err:
-            logger.error(f"{resource_type.capitalize()} Network Error: {err}")
-            return (resource_type, None, 0)
-        except Exception:
-            logger.exception(f"Unexpected parsing error for {resource_type}")
-            return (resource_type, None, 0)
+                return (
+                    resource_type,
+                    parsed_model if parsed_model.success else None,
+                    latency,
+                )
+            except httpx.HTTPStatusError as err:
+                status_code = err.response.status_code
+                if status_code < 500 and status_code not in (429, 408):
+                    logger.error(
+                        f"{resource_type.capitalize()} Client Error {status_code}: {err}"
+                    )
+                    return (resource_type, None, 0)
+
+                logger.warning(
+                    f"Server error {status_code} for {resource_type} (Attempt {attempt}/ {MAX_RETRIES}"
+                )
+
+            except httpx.RequestError as err:
+                logger.error(f"{resource_type.capitalize()} Network Error: {err}")
+                return (resource_type, None, 0)
+            except Exception:
+                logger.exception(f"Unexpected parsing error for {resource_type}")
+                return (resource_type, None, 0)
+
+            if attempt < MAX_RETRIES:
+                sleep_time = (2**attempt) + random.uniform(0, 1)
+                logger.info(f"Retrying {resource_type} in {sleep_time:.2f} seconds...")
+                time.sleep(sleep_time)
+
+        logger.error(
+            f"Completely failed to fetch {resource_type} after {MAX_RETRIES} attempts."
+        )
+        return (resource_type, None, 0)
 
     def fetch_all(self):
         wall_time = datetime.now(timezone.utc)
 
         fetched_data = {}
-        latencies = 0
+        bazaar_latency = 0
 
         with ThreadPoolExecutor(max_workers=5) as executor:
             futures = [
@@ -107,11 +133,12 @@ class HypixelRetrieve:
             for future in futures:
                 resource_type, model, latency = future.result()
                 fetched_data[resource_type] = model
-                latencies += latency
+                if resource_type == "bazaar":
+                    bazaar_latency = latency
 
         return FetchResponse(
             timestamp=wall_time,
-            fetch_latency_ms=int(latencies / len(self.RESOURCE_MAP)),
+            fetch_latency_ms=bazaar_latency,
             **fetched_data,
         )
 

@@ -20,7 +20,7 @@ class PackagedData:
                 self.response.player_count
                 and self.response.player_count.player_count is not None
             )
-            else 0,
+            else None,
         )
 
     def get_bazaar_aggregates(self) -> list[dict]:
