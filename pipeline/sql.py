@@ -2,6 +2,7 @@ import os
 from datetime import datetime
 from loguru import logger
 from sqlalchemy import (
+    Boolean,
     MetaData,
     Table,
     Column,
@@ -165,6 +166,13 @@ dim_fire_sales_table = Table(
         ForeignKey("snapshots.snapshot_id"),
         nullable=False,
     ),
+    Column(
+        "last_seen_fire_snapshot_id",
+        Integer,
+        ForeignKey("snapshots.snapshot_id"),
+        nullable=True,
+    ),
+    Column("is_active", Boolean, nullable=False, default=True),
     UniqueConstraint("item_id", "start", name="uq_fire_sale_item_start"),
     Index("idx_dim_fire_sales_item_id", "item_id"),
     Index("idx_dim_fire_sales_start", "start"),
@@ -236,6 +244,9 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                     .returning(dim_mayor_table.c.mayor_dim_id)
                 )
                 mayor_dim_id = conn.execute(insert_statement).scalar()
+            # Using mayor_name instead of mayor_key for SCD detection.
+            # This is intentional: mayor_key may be identical across different election terms
+            # for the same candidate, but a true transition is marked by a change in the active mayor's name.
             elif new_mayor_name != result_row.mayor_name:
                 logger.info(
                     f"Mayor transition detected: {result_row.mayor_name} -> {new_mayor_name}. "
@@ -317,29 +328,79 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
         bazaar_records = [{"snapshot_id": snapshot_id, **b} for b in raw_bazaar]
         order_book_records = [{"snapshot_id": snapshot_id, **o} for o in raw_order_book]
         candidate_records = [{"snapshot_id": snapshot_id, **c} for c in raw_candidates]
-        fire_sale_records = [
-            {**fire_sale, "first_seen_snapshot_id": snapshot_id}
-            for fire_sale in raw_fire_sales
-        ]
         bingo_goal_dim_records = [
             {"bingo_dim_id": bingo_dim_id, **bingo_goal}
             for bingo_goal in raw_bingo_goals_dim
         ]
 
         if raw_fire_sales:
+            active_keys = [(sale["item_id"], sale["start"]) for sale in raw_fire_sales]
+
+            fire_sale_records = [
+                {
+                    **sales,
+                    "first_seen_snapshot_id": snapshot_id,
+                    "last_seen_fire_snapshot_id": snapshot_id,
+                    "is_active": True,
+                }
+                for sales in raw_fire_sales
+            ]
             insert_statement = insert(dim_fire_sales_table)
 
             upsert_statement = insert_statement.on_conflict_do_nothing(
                 constraint="uq_fire_sale_item_start"
             ).returning(dim_fire_sales_table.c.item_id)
 
-            result = conn.execute(upsert_statement, fire_sale_records).all()
-            inserted_ids = set(result)
+            conn.execute(upsert_statement, fire_sale_records)
+            logger.debug(
+                f"Fire sale insert pass complete ({len(fire_sale_records)} in response)"
+            )
 
-            logger.info(f"Inserted Fire Sale for item ids: {inserted_ids}")
-            ## avoid finding conflict, overhead
+            for sale in fire_sale_records:
+                conn.execute(
+                    update(dim_fire_sales_table)
+                    .where(
+                        (dim_fire_sales_table.c.item_id == sale["item_id"])
+                        & (dim_fire_sales_table.c.start == sale["start"])
+                        & (dim_fire_sales_table.c.is_active)
+                    )
+                    .values(last_seen_fire_snapshot_id=snapshot_id)
+                )
+            logger.debug("fire sale last_seen update sweep complete.")
+
+            active = select(
+                dim_fire_sales_table.c.item_id, dim_fire_sales_table.c.start
+            ).where(dim_fire_sales_table.c.is_active)
+            active_rows = conn.execute(active).all()
+
+            for row in active_rows:
+                if row not in active_keys:
+                    conn.execute(
+                        update(dim_fire_sales_table)
+                        .where(
+                            (dim_fire_sales_table.c.item_id == row.item_id)
+                            & (dim_fire_sales_table.c.start == row.start)
+                        )
+                        .values(is_active=False)
+                    )
+                    logger.info(
+                        f"Fire sale deactivated (sold out or expired): "
+                        f"item_id={row.item_id}, start={row.start}"
+                    )
         else:
-            logger.debug("No new fire sales")
+            result = conn.execute(
+                update(dim_fire_sales_table)
+                .where(dim_fire_sales_table.c.is_active)
+                .values(is_active=False)
+                .returning(dim_fire_sales_table.c.item_id)
+            )
+            deactivated = result.all()
+            if deactivated:
+                logger.info(
+                    f"No fire sales in API response. Deactivated: {[r.item_id for r in deactivated]}"
+                )
+            else:
+                logger.debug("No active fire sales.")
 
         if raw_bingo_goals_dim:
             insert_statement = insert(dim_bingo_goals_table)
