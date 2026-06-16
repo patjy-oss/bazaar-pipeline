@@ -362,9 +362,8 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                     .where(
                         (dim_fire_sales_table.c.item_id == sale["item_id"])
                         & (dim_fire_sales_table.c.start == sale["start"])
-                        & (dim_fire_sales_table.c.is_active)
                     )
-                    .values(last_seen_fire_snapshot_id=snapshot_id)
+                    .values(last_seen_fire_snapshot_id=snapshot_id, is_active=True)
                 )
             logger.debug("fire sale last_seen update sweep complete.")
 
@@ -374,7 +373,7 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
             active_rows = conn.execute(active).all()
 
             for row in active_rows:
-                if row not in active_keys:
+                if (row.item_id, row.start) not in active_keys:
                     conn.execute(
                         update(dim_fire_sales_table)
                         .where(
@@ -427,6 +426,13 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                     & (dim_bingo_goals_table.c.bingo_dim_id == bingo_dim_id)
                 )
                 bing_dim_id_local = conn.execute(select_statement).scalar()
+
+                if bing_dim_id_local is None:
+                    logger.warning(
+                        f"Could not resolve bingo_goal_dim_id for goal_id={global_goal['goal_id']}, skipping"
+                    )
+                    continue
+
                 bingo_goal_progress_records.append(
                     {
                         "snapshot_id": snapshot_id,
