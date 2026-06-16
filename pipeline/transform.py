@@ -1,3 +1,4 @@
+from loguru import logger
 from fetch import HypixelRetrieve
 from datamodels import ORDER_BOOK_DEPTH
 from itertools import repeat, chain
@@ -9,6 +10,10 @@ class PackagedData:
             self.response = client.fetch_all()
 
     def get_snapshots(self) -> dict:
+        if self.response.player_count is None:
+            logger.warning(
+                "Skyblock player count is None, check server status or API key"
+            )
         return dict(
             timestamp=self.response.timestamp,
             bazaar_last_updated=self.response.bazaar.last_updated

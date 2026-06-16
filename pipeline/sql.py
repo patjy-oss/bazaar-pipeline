@@ -61,7 +61,7 @@ snapshots_table = Table(
     Column("timestamp", DateTime(timezone=True), unique=True, nullable=False),
     Column("bazaar_last_updated", BigInteger, nullable=True),
     Column("fetch_latency_ms", Integer, nullable=False),
-    Column("server_population", Integer, nullable=False),
+    Column("server_population", Integer, nullable=True),
     Column(
         "mayor_dim_id", Integer, ForeignKey("dim_mayor.mayor_dim_id"), nullable=True
     ),
