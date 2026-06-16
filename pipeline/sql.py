@@ -344,7 +344,7 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
 
             upsert_statement = insert_statement.on_conflict_do_nothing(
                 constraint="uq_bingo_goal"
-            ).returning(dim_bingo_goals.c.bingo_dim_id)
+            ).returning(dim_bingo_goals.c.bingo_goal_dim_id)
 
             result = conn.execute(upsert_statement, bingo_goals_dim_data).all()
             inserted_ids = set(result)
@@ -355,20 +355,21 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
             logger.debug("No data on goals")
 
         if bingo_goals_fact:
+            fact_bingo_goal_progress_data = []
             for global_goal in bingo_goals_fact:
-                if not global_goal:
-                    continue
-
                 select_statement = select(dim_bingo_goals.c.bingo_goal_dim_id).where(
-                    global_goal["goal_id"] == dim_bingo_goals.c.goal_id
+                    (global_goal["goal_id"] == dim_bingo_goals.c.goal_id)
+                    & (dim_bingo_goals.c.bingo_dim_id == bingo_dim_id)
                 )
                 bing_dim_id_local = conn.execute(select_statement).scalar()
-                global_goal = {
-                    "progress": global_goal["progress"],
-                    "bingo_goal_dim_id": bing_dim_id_local,
-                }
+                fact_bingo_goal_progress_data.append(
+                    {
+                        "snapshot_id": snapshot_id,
+                        "bingo_goal_dim_id": bing_dim_id_local,
+                        "progress": global_goal["progress"],
+                    }
+                )
 
-            fact_bingo_goal_progress_data = [{"snapshot_id": snapshot_id}]
             conn.execute(
                 insert(fact_bingo_goal_progress), fact_bingo_goal_progress_data
             )
