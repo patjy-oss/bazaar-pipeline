@@ -141,7 +141,7 @@ class PackagedData:
             "modifier": bingo_response.modifier,
         }
 
-    def get_bingo_fact(self) -> list[dict]:
+    def get_bingo_goals_dim(self) -> list[dict]:
         bingo_response = self.response.bingo
         if bingo_response is None or not bingo_response.goals:
             return []
@@ -149,9 +149,24 @@ class PackagedData:
         return [
             {
                 "goal_id": goal.id,
-                "tiers": goal.tiers,
-                "required_amount": goal.required_amount,
-                "progress": goal.progress,
+                "goal_type": "GLOBAL"
+                if (goal.tiers is not None and goal.required_amount is None)
+                else "PERSONAL",
+                "required_amount": goal.required_amount
+                if goal.required_amount is not None
+                else None,
+                "tiers": goal.tiers if goal.tiers is not None else None,
             }
             for goal in bingo_response.goals
         ]
+
+    def get_bingo_goals_fact(self) -> list[dict]:
+        bingo_response = self.response.bingo
+        if bingo_response is None or not bingo_response.goals:
+            return []
+
+        global_goals = []
+        for goal in bingo_response.goals:
+            if goal.progress is not None:
+                global_goals.append({"goal_id": goal.id, "progress": goal.progress})
+        return global_goals

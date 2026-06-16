@@ -2,7 +2,6 @@ import os
 from datetime import datetime
 from loguru import logger
 from sqlalchemy import (
-    Date,
     MetaData,
     Table,
     Column,
@@ -118,37 +117,57 @@ fact_election_candidates = Table(
     Index("idx_election_candidates_snap_key", "snapshot_id", "candidate_key"),
     Index("idx_election_candidates_year", "year"),
 )
-
-fact_bingo_goals = Table(
-    "fact_bingo_goals",
+dim_bingo_goals = Table(
+    "dim_bingo_goals",
     metadata,
-    Column(
-        "snapshot_id", Integer, ForeignKey("snapshots.snapshot_id"), primary_key=True
-    ),
+    Column("bingo_goal_dim_id", Integer, primary_key=True, autoincrement=True),
     Column(
         "bingo_dim_id", Integer, ForeignKey("dim_bingo.bingo_dim_id"), nullable=False
     ),
-    Column("goal_id", String, primary_key=True),
-    Column("required_amount", BigInteger, nullable=True),
-    Column("progress", BigInteger, nullable=True),
-    Column("tiers", ARRAY(BigInteger), nullable=True),
-    Index("idx_bingo_goals_snap_goal", "snapshot_id", "goal_id"),
-    Index("idx_bingo_goals_dim_id", "bingo_dim_id"),
+    Column("goal_id", String, nullable=False),
+    Column("goal_type", String, nullable=False),  # 'GLOBAL' or 'PERSONAL'
+    Column("required_amount", Integer, nullable=True),  # PERSONAL only
+    Column("tiers", ARRAY(BigInteger), nullable=True),  # GLOBAL only
+    UniqueConstraint("bingo_dim_id", "goal_id", name="uq_bingo_goal"),
+    Index("idx_dim_bingo_goals_dim_id", "bingo_dim_id"),
+    Index("idx_dim_bingo_goals_goal_id", "goal_id"),
 )
 
-fact_fire_sales = Table(
-    "fact_fire_sales",
+fact_bingo_goal_progress = Table(
+    "fact_bingo_goal_progress",
     metadata,
     Column(
         "snapshot_id", Integer, ForeignKey("snapshots.snapshot_id"), primary_key=True
     ),
-    Column("item_id", String, primary_key=True),
+    Column(
+        "bingo_goal_dim_id",
+        Integer,
+        ForeignKey("dim_bingo_goals.bingo_goal_dim_id"),
+        primary_key=True,
+    ),
+    Column("progress", BigInteger, nullable=False),
+    Index("idx_bingo_progress_snap", "snapshot_id"),
+    Index("idx_bingo_progress_goal_dim", "bingo_goal_dim_id"),
+)
+
+dim_fire_sales = Table(
+    "dim_fire_sales",
+    metadata,
+    Column("fire_sale_dim_id", Integer, primary_key=True, autoincrement=True),
+    Column("item_id", String, nullable=False),
     Column("amount", Integer, nullable=False),
     Column("price", Integer, nullable=False),
     Column("start", BigInteger, nullable=False),
     Column("end", BigInteger, nullable=False),
-    Index("idx_fire_sales_snap_item", "snapshot_id", "item_id"),
-    Index("idx_fire_sales_item_id", "item_id"),
+    Column(
+        "first_seen_snapshot_id",
+        Integer,
+        ForeignKey("snapshots.snapshot_id"),
+        nullable=False,
+    ),
+    UniqueConstraint("item_id", "start", name="uq_fire_sale_item_start"),
+    Index("idx_dim_fire_sales_item_id", "item_id"),
+    Index("idx_dim_fire_sales_start", "start"),
 )
 
 
@@ -193,7 +212,8 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
     baz_aggregates = packaged_data.get_bazaar_aggregates()
     ord_book = packaged_data.get_order_book()
     fire_sales = packaged_data.get_fire_sales()
-    bingo_goals = packaged_data.get_bingo_fact()
+    bingo_goals_dim = packaged_data.get_bingo_goals_dim()
+    bingo_goals_fact = packaged_data.get_bingo_goals_fact()
     candidates = packaged_data.get_mayor_fact()
 
     with engine.begin() as conn:
@@ -238,22 +258,19 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                     f"Active mayor unchanged: {new_mayor_name} (dim_id: {mayor_dim_id})"
                 )
         else:
-            with engine.begin() as conn:
-                search_row = conn.execute(
-                    select(dim_mayor.c.mayor_dim_id).where(
-                        dim_mayor.c.valid_to.is_(None)
-                    )
-                ).one_or_none()
-                mayor_dim_id = search_row.mayor_dim_id if search_row else None
-                if search_row:
-                    logger.warning(
-                        f"Mayor data missing from raw API response. "
-                        f"Mapping to last known active mayor (dim_id: {mayor_dim_id})."
-                    )
-                else:
-                    logger.warning(
-                        "Mayor data missing and no active mayor found in the database."
-                    )
+            search_row = conn.execute(
+                select(dim_mayor.c.mayor_dim_id).where(dim_mayor.c.valid_to.is_(None))
+            ).one_or_none()
+            mayor_dim_id = search_row.mayor_dim_id if search_row else None
+            if search_row:
+                logger.warning(
+                    f"Mayor data missing from raw API response. "
+                    f"Mapping to last known active mayor (dim_id: {mayor_dim_id})."
+                )
+            else:
+                logger.warning(
+                    "Mayor data missing and no active mayor found in the database."
+                )
 
         bingo_dim_id = None
         if bingo_dim:
@@ -297,12 +314,69 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
 
         baz_data = [{"snapshot_id": snapshot_id, **b} for b in baz_aggregates]
         ord_data = [{"snapshot_id": snapshot_id, **o} for o in ord_book]
-        sale_data = [{"snapshot_id": snapshot_id, **s} for s in fire_sales]
-        goal_data = [
-            {"snapshot_id": snapshot_id, "bingo_dim_id": bingo_dim_id, **g}
-            for g in bingo_goals
-        ]
         candidate_data = [{"snapshot_id": snapshot_id, **c} for c in candidates]
+        fire_sales_data = [
+            {**fire_sale, "first_seen_snapshot_id": snapshot_id}
+            for fire_sale in fire_sales
+        ]
+        bingo_goals_dim_data = [
+            {"bingo_dim_id": bingo_dim_id, **bingo_goal}
+            for bingo_goal in bingo_goals_dim
+        ]
+
+        if fire_sales:
+            insert_statement = insert(dim_fire_sales)
+
+            upsert_statement = insert_statement.on_conflict_do_nothing(
+                constraint="uq_fire_sale_item_start"
+            ).returning(dim_fire_sales.c.item_id)
+
+            result = conn.execute(upsert_statement, fire_sales_data).all()
+            inserted_ids = set(result)
+
+            logger.info(f"Inserted Fire Sale for item ids: {inserted_ids}")
+            ## avoid finding conflict, overhead
+        else:
+            logger.debug("No new fire sales")
+
+        if bingo_goals_dim:
+            insert_statement = insert(dim_bingo_goals)
+
+            upsert_statement = insert_statement.on_conflict_do_nothing(
+                constraint="uq_bingo_goal"
+            ).returning(dim_bingo_goals.c.bingo_dim_id)
+
+            result = conn.execute(upsert_statement, bingo_goals_dim_data).all()
+            inserted_ids = set(result)
+
+            logger.info(f"Inserted bingo goals for ids: {inserted_ids}")
+            ## avoid finding conflict, overhead
+        else:
+            logger.debug("No data on goals")
+
+        if bingo_goals_fact:
+            for global_goal in bingo_goals_fact:
+                if not global_goal:
+                    continue
+
+                select_statement = select(dim_bingo_goals.c.bingo_goal_dim_id).where(
+                    global_goal["goal_id"] == dim_bingo_goals.c.goal_id
+                )
+                bing_dim_id_local = conn.execute(select_statement).scalar()
+                global_goal = {
+                    "progress": global_goal["progress"],
+                    "bingo_goal_dim_id": bing_dim_id_local,
+                }
+
+            fact_bingo_goal_progress_data = [{"snapshot_id": snapshot_id}]
+            conn.execute(
+                insert(fact_bingo_goal_progress), fact_bingo_goal_progress_data
+            )
+            logger.debug(
+                f"Inserted {len(fact_bingo_goal_progress_data)} bingo progress entries"
+            )
+        else:
+            logger.debug("No data on goal progress")
 
         if baz_data:
             conn.execute(insert(bazaar_aggregates), baz_data)
@@ -311,14 +385,6 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
         if ord_data:
             conn.execute(insert(order_book), ord_data)
             logger.debug(f"Inserted {len(ord_data)} order book entries.")
-
-        if sale_data:
-            conn.execute(insert(fact_fire_sales), sale_data)
-            logger.info(f"Inserted {len(sale_data)} active fire sales.")
-
-        if goal_data:
-            conn.execute(insert(fact_bingo_goals), goal_data)
-            logger.debug(f"Inserted {len(goal_data)} bingo goals.")
 
         if candidate_data:
             conn.execute(insert(fact_election_candidates), candidate_data)
