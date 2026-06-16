@@ -149,9 +149,7 @@ class PackagedData:
         return [
             {
                 "goal_id": goal.id,
-                "goal_type": "GLOBAL"
-                if (goal.tiers is not None and goal.required_amount is None)
-                else "PERSONAL",
+                "goal_type": "GLOBAL" if goal.tiers is not None else "PERSONAL",
                 "required_amount": goal.required_amount
                 if goal.required_amount is not None
                 else None,

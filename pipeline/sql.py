@@ -24,7 +24,7 @@ from transform import PackagedData
 
 metadata = MetaData()
 
-dim_mayor = Table(
+dim_mayor_table = Table(
     "dim_mayor",
     metadata,
     Column("mayor_dim_id", Integer, primary_key=True, autoincrement=True),
@@ -41,7 +41,7 @@ dim_mayor = Table(
     Index("idx_dim_mayor_valid_to", "valid_to"),
 )
 
-dim_bingo = Table(
+dim_bingo_table = Table(
     "dim_bingo",
     metadata,
     Column("bingo_dim_id", Integer, primary_key=True, autoincrement=True),
@@ -54,7 +54,7 @@ dim_bingo = Table(
     UniqueConstraint("bingo_id", name="uq_dim_bingo_info"),
 )
 
-snapshots = Table(
+snapshots_table = Table(
     "snapshots",
     metadata,
     Column("snapshot_id", Integer, primary_key=True, autoincrement=True),
@@ -71,7 +71,7 @@ snapshots = Table(
     Index("idx_snapshots_timestamp", "timestamp"),
 )
 
-bazaar_aggregates = Table(
+bazaar_aggregates_table = Table(
     "bazaar_aggregates",
     metadata,
     Column(
@@ -89,7 +89,7 @@ bazaar_aggregates = Table(
     Index("idx_bazaar_aggregates_prod_snap", "product_id", "snapshot_id"),
 )
 
-order_book = Table(
+order_book_table = Table(
     "order_book",
     metadata,
     Column(
@@ -103,7 +103,7 @@ order_book = Table(
     Index("idx_order_book_prod_snap", "product_id", "snapshot_id"),
 )
 
-fact_election_candidates = Table(
+fact_election_candidates_table = Table(
     "fact_election_candidates",
     metadata,
     Column(
@@ -117,7 +117,7 @@ fact_election_candidates = Table(
     Index("idx_election_candidates_snap_key", "snapshot_id", "candidate_key"),
     Index("idx_election_candidates_year", "year"),
 )
-dim_bingo_goals = Table(
+dim_bingo_goals_table = Table(
     "dim_bingo_goals",
     metadata,
     Column("bingo_goal_dim_id", Integer, primary_key=True, autoincrement=True),
@@ -133,7 +133,7 @@ dim_bingo_goals = Table(
     Index("idx_dim_bingo_goals_goal_id", "goal_id"),
 )
 
-fact_bingo_goal_progress = Table(
+fact_bingo_goal_progress_table = Table(
     "fact_bingo_goal_progress",
     metadata,
     Column(
@@ -150,7 +150,7 @@ fact_bingo_goal_progress = Table(
     Index("idx_bingo_progress_goal_dim", "bingo_goal_dim_id"),
 )
 
-dim_fire_sales = Table(
+dim_fire_sales_table = Table(
     "dim_fire_sales",
     metadata,
     Column("fire_sale_dim_id", Integer, primary_key=True, autoincrement=True),
@@ -196,7 +196,7 @@ def init_db(engine: None | Engine = None) -> None:
 
 def get_last_snapshot_timestamp(engine: Engine) -> datetime | None:
     with engine.begin() as conn:
-        select_statement = select(func.max(snapshots.c.timestamp))
+        select_statement = select(func.max(snapshots_table.c.timestamp))
         last_timestamp = conn.execute(select_statement).scalar()
 
         return last_timestamp
@@ -206,24 +206,24 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
     wall_time = packaged_data.response.timestamp
     logger.info(f"Starting database update for snapshot timestamp: {wall_time}")
 
-    mayor_dim = packaged_data.get_mayor_dimensional()
-    bingo_dim = packaged_data.get_bingo_dimensional()
-    fetched_snapshots = packaged_data.get_snapshots()
-    baz_aggregates = packaged_data.get_bazaar_aggregates()
-    ord_book = packaged_data.get_order_book()
-    fire_sales = packaged_data.get_fire_sales()
-    bingo_goals_dim = packaged_data.get_bingo_goals_dim()
-    bingo_goals_fact = packaged_data.get_bingo_goals_fact()
-    candidates = packaged_data.get_mayor_fact()
+    raw_mayor = packaged_data.get_mayor_dimensional()
+    raw_bingo = packaged_data.get_bingo_dimensional()
+    raw_snapshots = packaged_data.get_snapshots()
+    raw_bazaar = packaged_data.get_bazaar_aggregates()
+    raw_order_book = packaged_data.get_order_book()
+    raw_fire_sales = packaged_data.get_fire_sales()
+    raw_bingo_goals_dim = packaged_data.get_bingo_goals_dim()
+    raw_bingo_goals_fact = packaged_data.get_bingo_goals_fact()
+    raw_candidates = packaged_data.get_mayor_fact()
 
     with engine.begin() as conn:
         mayor_dim_id = None
-        if mayor_dim:
-            new_mayor_name = mayor_dim.get("mayor_name", "")
+        if raw_mayor:
+            new_mayor_name = raw_mayor.get("mayor_name", "")
 
             select_statement = select(
-                dim_mayor.c.mayor_name, dim_mayor.c.mayor_dim_id
-            ).where(dim_mayor.c.valid_to.is_(None))
+                dim_mayor_table.c.mayor_name, dim_mayor_table.c.mayor_dim_id
+            ).where(dim_mayor_table.c.valid_to.is_(None))
             result_row = conn.execute(select_statement).one_or_none()
 
             if result_row is None:
@@ -231,9 +231,9 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                     f"No active mayor found. Inserting initial mayor: {new_mayor_name}"
                 )
                 insert_statement = (
-                    insert(dim_mayor)
-                    .values(**mayor_dim)
-                    .returning(dim_mayor.c.mayor_dim_id)
+                    insert(dim_mayor_table)
+                    .values(**raw_mayor)
+                    .returning(dim_mayor_table.c.mayor_dim_id)
                 )
                 mayor_dim_id = conn.execute(insert_statement).scalar()
             elif new_mayor_name != result_row.mayor_name:
@@ -242,14 +242,14 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                     "Updating valid_to and inserting new mayor row."
                 )
                 conn.execute(
-                    update(dim_mayor)
-                    .where(dim_mayor.c.mayor_dim_id == result_row.mayor_dim_id)
+                    update(dim_mayor_table)
+                    .where(dim_mayor_table.c.mayor_dim_id == result_row.mayor_dim_id)
                     .values(valid_to=wall_time)
                 )
                 insert_statement = (
-                    insert(dim_mayor)
-                    .values(**mayor_dim)
-                    .returning(dim_mayor.c.mayor_dim_id)
+                    insert(dim_mayor_table)
+                    .values(**raw_mayor)
+                    .returning(dim_mayor_table.c.mayor_dim_id)
                 )
                 mayor_dim_id = conn.execute(insert_statement).scalar()
             else:
@@ -259,7 +259,9 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                 )
         else:
             search_row = conn.execute(
-                select(dim_mayor.c.mayor_dim_id).where(dim_mayor.c.valid_to.is_(None))
+                select(dim_mayor_table.c.mayor_dim_id).where(
+                    dim_mayor_table.c.valid_to.is_(None)
+                )
             ).one_or_none()
             mayor_dim_id = search_row.mayor_dim_id if search_row else None
             if search_row:
@@ -273,37 +275,37 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                 )
 
         bingo_dim_id = None
-        if bingo_dim:
-            insert_statement = insert(dim_bingo).values(**bingo_dim)
+        if raw_bingo:
+            insert_statement = insert(dim_bingo_table).values(**raw_bingo)
 
             upsert_statement = insert_statement.on_conflict_do_nothing(
                 constraint="uq_dim_bingo_info"
-            ).returning(dim_bingo.c.bingo_dim_id)
+            ).returning(dim_bingo_table.c.bingo_dim_id)
 
             bingo_dim_id = conn.execute(upsert_statement).scalar()
             if bingo_dim_id is None:
-                select_statement = select(dim_bingo.c.bingo_dim_id).where(
-                    dim_bingo.c.bingo_id == bingo_dim["bingo_id"]
+                select_statement = select(dim_bingo_table.c.bingo_dim_id).where(
+                    dim_bingo_table.c.bingo_id == raw_bingo["bingo_id"]
                 )
                 bingo_dim_id = conn.execute(select_statement).scalar()
                 logger.debug(
-                    f"Bingo event {bingo_dim['bingo_id']} already exists (dim_id: {bingo_dim_id})"
+                    f"Bingo event {raw_bingo['bingo_id']} already exists (dim_id: {bingo_dim_id})"
                 )
             else:
                 logger.info(
-                    f"Inserted new bingo event {bingo_dim['bingo_id']} (dim_id: {bingo_dim_id})"
+                    f"Inserted new bingo event {raw_bingo['bingo_id']} (dim_id: {bingo_dim_id})"
                 )
         else:
             logger.debug("No active bingo event detected.")
 
         snapshot_insert_statement = (
-            insert(snapshots)
+            insert(snapshots_table)
             .values(
-                **fetched_snapshots,
+                **raw_snapshots,
                 mayor_dim_id=mayor_dim_id,
                 bingo_dim_id=bingo_dim_id,
             )
-            .returning(snapshots.c.snapshot_id)
+            .returning(snapshots_table.c.snapshot_id)
         )
         snapshot_id = conn.execute(snapshot_insert_statement).scalar()
 
@@ -312,26 +314,26 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
 
         logger.debug(f"Inserted snapshot record (snapshot_id: {snapshot_id})")
 
-        baz_data = [{"snapshot_id": snapshot_id, **b} for b in baz_aggregates]
-        ord_data = [{"snapshot_id": snapshot_id, **o} for o in ord_book]
-        candidate_data = [{"snapshot_id": snapshot_id, **c} for c in candidates]
-        fire_sales_data = [
+        bazaar_records = [{"snapshot_id": snapshot_id, **b} for b in raw_bazaar]
+        order_book_records = [{"snapshot_id": snapshot_id, **o} for o in raw_order_book]
+        candidate_records = [{"snapshot_id": snapshot_id, **c} for c in raw_candidates]
+        fire_sale_records = [
             {**fire_sale, "first_seen_snapshot_id": snapshot_id}
-            for fire_sale in fire_sales
+            for fire_sale in raw_fire_sales
         ]
-        bingo_goals_dim_data = [
+        bingo_goal_dim_records = [
             {"bingo_dim_id": bingo_dim_id, **bingo_goal}
-            for bingo_goal in bingo_goals_dim
+            for bingo_goal in raw_bingo_goals_dim
         ]
 
-        if fire_sales:
-            insert_statement = insert(dim_fire_sales)
+        if raw_fire_sales:
+            insert_statement = insert(dim_fire_sales_table)
 
             upsert_statement = insert_statement.on_conflict_do_nothing(
                 constraint="uq_fire_sale_item_start"
-            ).returning(dim_fire_sales.c.item_id)
+            ).returning(dim_fire_sales_table.c.item_id)
 
-            result = conn.execute(upsert_statement, fire_sales_data).all()
+            result = conn.execute(upsert_statement, fire_sale_records).all()
             inserted_ids = set(result)
 
             logger.info(f"Inserted Fire Sale for item ids: {inserted_ids}")
@@ -339,14 +341,14 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
         else:
             logger.debug("No new fire sales")
 
-        if bingo_goals_dim:
-            insert_statement = insert(dim_bingo_goals)
+        if raw_bingo_goals_dim:
+            insert_statement = insert(dim_bingo_goals_table)
 
             upsert_statement = insert_statement.on_conflict_do_nothing(
                 constraint="uq_bingo_goal"
-            ).returning(dim_bingo_goals.c.bingo_goal_dim_id)
+            ).returning(dim_bingo_goals_table.c.bingo_goal_dim_id)
 
-            result = conn.execute(upsert_statement, bingo_goals_dim_data).all()
+            result = conn.execute(upsert_statement, bingo_goal_dim_records).all()
             inserted_ids = set(result)
 
             logger.info(f"Inserted bingo goals for ids: {inserted_ids}")
@@ -354,15 +356,17 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
         else:
             logger.debug("No data on goals")
 
-        if bingo_goals_fact:
-            fact_bingo_goal_progress_data = []
-            for global_goal in bingo_goals_fact:
-                select_statement = select(dim_bingo_goals.c.bingo_goal_dim_id).where(
-                    (global_goal["goal_id"] == dim_bingo_goals.c.goal_id)
-                    & (dim_bingo_goals.c.bingo_dim_id == bingo_dim_id)
+        if raw_bingo_goals_fact:
+            bingo_goal_progress_records = []
+            for global_goal in raw_bingo_goals_fact:
+                select_statement = select(
+                    dim_bingo_goals_table.c.bingo_goal_dim_id
+                ).where(
+                    (global_goal["goal_id"] == dim_bingo_goals_table.c.goal_id)
+                    & (dim_bingo_goals_table.c.bingo_dim_id == bingo_dim_id)
                 )
                 bing_dim_id_local = conn.execute(select_statement).scalar()
-                fact_bingo_goal_progress_data.append(
+                bingo_goal_progress_records.append(
                     {
                         "snapshot_id": snapshot_id,
                         "bingo_goal_dim_id": bing_dim_id_local,
@@ -371,25 +375,25 @@ def insert_snapshot_data(engine: Engine, packaged_data: PackagedData) -> int:
                 )
 
             conn.execute(
-                insert(fact_bingo_goal_progress), fact_bingo_goal_progress_data
+                insert(fact_bingo_goal_progress_table), bingo_goal_progress_records
             )
             logger.debug(
-                f"Inserted {len(fact_bingo_goal_progress_data)} bingo progress entries"
+                f"Inserted {len(bingo_goal_progress_records)} bingo progress entries"
             )
         else:
             logger.debug("No data on goal progress")
 
-        if baz_data:
-            conn.execute(insert(bazaar_aggregates), baz_data)
-            logger.debug(f"Inserted {len(baz_data)} bazaar aggregate entries.")
+        if bazaar_records:
+            conn.execute(insert(bazaar_aggregates_table), bazaar_records)
+            logger.debug(f"Inserted {len(bazaar_records)} bazaar aggregate entries.")
 
-        if ord_data:
-            conn.execute(insert(order_book), ord_data)
-            logger.debug(f"Inserted {len(ord_data)} order book entries.")
+        if order_book_records:
+            conn.execute(insert(order_book_table), order_book_records)
+            logger.debug(f"Inserted {len(order_book_records)} order book entries.")
 
-        if candidate_data:
-            conn.execute(insert(fact_election_candidates), candidate_data)
-            logger.debug(f"Inserted {len(candidate_data)} election candidates.")
+        if candidate_records:
+            conn.execute(insert(fact_election_candidates_table), candidate_records)
+            logger.debug(f"Inserted {len(candidate_records)} election candidates.")
 
     logger.debug(f"Database update complete for snapshot ID: {snapshot_id}")
     return snapshot_id
