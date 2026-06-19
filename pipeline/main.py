@@ -1,11 +1,15 @@
 from sql import get_engine, init_db, insert_snapshot_data, get_last_snapshot_timestamp
 from apscheduler.schedulers.blocking import BlockingScheduler
 from datetime import datetime, timezone, timedelta
+from archive import archive_order_baz
 from transform import PackagedData
 from loguru import logger
+from pathlib import Path
 import sys
 
 INTERVAL_SECONDS = 60
+
+path = Path(__file__).parent.parent / "datasets"
 
 
 def configure_logging():
@@ -77,6 +81,14 @@ def main():
         next_run_time=start_time,
         max_instances=1,
         coalesce=True,
+    )
+    scheduler.add_job(
+        archive_order_baz,
+        trigger="cron",
+        args=[engine, path],
+        hour=0,
+        minute=5,
+        misfire_grace_time=None,
     )
 
     scheduler.start()

@@ -6,3 +6,8 @@ __pycache__/
 .DS_Store
 .project-instructions
 postgres_data/
+.hidden/
+bazaar_aggregates/
+order_book/
+bazaar_pre_parquet_20260617.dump
+estimate_parquet_size.py
