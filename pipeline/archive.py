@@ -46,8 +46,8 @@ def _write_day_partition(
             staged_ids = snapshot_id[i : i + CHUNK_SIZE]
 
             select_statement = select(table).where(table.c.snapshot_id.in_(staged_ids))
-            with engine.begin() as conn:
-                df = pd.read_sql(select_statement, con=conn)
+            with engine.connect() as conn:
+                df = pd.read_sql(select_statement, con=conn, coerce_float=False)
 
             if df.empty:
                 continue
@@ -155,7 +155,9 @@ def archive_order_baz(engine: Engine, path: Path):
                 return
 
             if all(rows == 0 for _, rows in written.values()):
-                logger.debug("")  #######
+                logger.debug(
+                    f"Day {year}-{month:02d}-{day:02d} produced no rows; skipping."
+                )
                 continue
 
             try:

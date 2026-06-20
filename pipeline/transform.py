@@ -1,4 +1,5 @@
 from loguru import logger
+from pydantic_core.core_schema import plain_serializer_function_ser_schema
 from fetch import HypixelRetrieve
 from datamodels import ORDER_BOOK_DEPTH
 from itertools import repeat, chain
@@ -10,22 +11,28 @@ class PackagedData:
             self.response = client.fetch_all()
 
     def get_snapshots(self) -> dict:
-        if self.response.player_count is None:
-            logger.warning(
-                "Skyblock player count is None, check server status or API key"
-            )
-        return dict(
-            timestamp=self.response.timestamp,
-            bazaar_last_updated=self.response.bazaar.last_updated
-            if self.response.bazaar
-            else None,
-            fetch_latency_ms=self.response.fetch_latency_ms,
-            server_population=self.response.player_count.player_count
+        server_population = (
+            self.response.player_count.player_count
             if (
                 self.response.player_count
                 and self.response.player_count.player_count is not None
             )
-            else None,
+            else None
+        )
+        if server_population is None:
+            logger.warning(
+                "server_population is NULL for this snapshot "
+                "(player count API failed or returned no value); "
+                "check Hypixel server status or HYPIXEL_API_KEY. "
+                "Snapshot will still be written with server_population=NULL."
+            )
+        return dict(
+            timestamp=self.response.timestamp,
+            bazaar_last_updated=(
+                self.response.bazaar.last_updated if self.response.bazaar else None
+            ),
+            fetch_latency_ms=self.response.fetch_latency_ms,
+            server_population=server_population,
         )
 
     def get_bazaar_aggregates(self) -> list[dict]:
@@ -155,9 +162,9 @@ class PackagedData:
             {
                 "goal_id": goal.id,
                 "goal_type": "GLOBAL" if goal.tiers is not None else "PERSONAL",
-                "required_amount": goal.required_amount
-                if goal.required_amount is not None
-                else None,
+                "required_amount": (
+                    goal.required_amount if goal.required_amount is not None else None
+                ),
                 "tiers": goal.tiers if goal.tiers is not None else None,
             }
             for goal in bingo_response.goals
